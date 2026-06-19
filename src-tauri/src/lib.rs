@@ -3009,33 +3009,42 @@ pub fn run() {
             // thread (which would leave bearer signals piling up in the
             // channel forever). On panic we log + report and resume the
             // recv loop on the next signal.
+            // Remote dashboard mode = passive report viewer: no identity push to
+            // headroom-web, no Anthropic OAuth fetches, no client-config changes.
+            let remote_mode = backend_port::remote_backend_port().is_some();
             let (fresh_bearer_tx, fresh_bearer_rx) = std::sync::mpsc::channel::<()>();
-            let app_handle_for_pusher = app.handle().clone();
-            std::thread::Builder::new()
-                .name("identity-pusher".into())
-                .spawn(move || {
-                    while fresh_bearer_rx.recv().is_ok() {
-                        // Coalesce: drain any signals that piled up while
-                        // we were processing the previous one.
-                        while fresh_bearer_rx.try_recv().is_ok() {}
-                        let app_handle = app_handle_for_pusher.clone();
-                        let result =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                                let state: tauri::State<'_, AppState> = app_handle.state();
-                                pricing::warm_and_push_identity(&state);
-                            }));
-                        if result.is_err() {
-                            log::error!(
-                                "identity-pusher worker panicked during warm_and_push_identity"
-                            );
-                            sentry::capture_message(
-                                "identity-pusher worker panicked",
-                                sentry::Level::Error,
-                            );
+            if remote_mode {
+                // Drop the receiver: the intercept's `let _ = tx.send(())` becomes
+                // a no-op, so captured bearers never trigger an identity push.
+                drop(fresh_bearer_rx);
+            } else {
+                let app_handle_for_pusher = app.handle().clone();
+                std::thread::Builder::new()
+                    .name("identity-pusher".into())
+                    .spawn(move || {
+                        while fresh_bearer_rx.recv().is_ok() {
+                            // Coalesce: drain any signals that piled up while
+                            // we were processing the previous one.
+                            while fresh_bearer_rx.try_recv().is_ok() {}
+                            let app_handle = app_handle_for_pusher.clone();
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                                    let state: tauri::State<'_, AppState> = app_handle.state();
+                                    pricing::warm_and_push_identity(&state);
+                                }));
+                            if result.is_err() {
+                                log::error!(
+                                    "identity-pusher worker panicked during warm_and_push_identity"
+                                );
+                                sentry::capture_message(
+                                    "identity-pusher worker panicked",
+                                    sentry::Level::Error,
+                                );
+                            }
                         }
-                    }
-                })
-                .expect("spawn identity pusher");
+                    })
+                    .expect("spawn identity pusher");
+            }
 
             // Start the intercept layer before anything else touches port 6767.
             proxy_intercept::spawn(
@@ -3062,19 +3071,23 @@ pub fn run() {
                 state.warm_runtime_on_launch(&app_handle);
             });
             // Restore previously connected client integrations in the background.
-            std::thread::spawn(|| {
-                client_adapters::restore_client_setups();
-                // restore_client_setups only retags Codex threads back to the
-                // headroom provider for clients in `remembered_clients`, which a
-                // plain Cmd-Q / dock quit / app-update restart never populates
-                // (only pause and the Settings "Quit" do). Those exit paths still
-                // run the quit-time headroom->openai retag, so without this the
-                // Codex history menu stays empty after an update restart. Mirror
-                // the quit retag whenever Codex is still configured.
-                if client_adapters::is_codex_enabled() {
-                    client_adapters::retag_codex_threads_to_headroom();
-                }
-            });
+            // Skipped in remote dashboard mode so the app never reads or rewrites
+            // ~/.claude / Codex client configs — a report view leaves routing alone.
+            if !remote_mode {
+                std::thread::spawn(|| {
+                    client_adapters::restore_client_setups();
+                    // restore_client_setups only retags Codex threads back to the
+                    // headroom provider for clients in `remembered_clients`, which a
+                    // plain Cmd-Q / dock quit / app-update restart never populates
+                    // (only pause and the Settings "Quit" do). Those exit paths still
+                    // run the quit-time headroom->openai retag, so without this the
+                    // Codex history menu stays empty after an update restart. Mirror
+                    // the quit retag whenever Codex is still configured.
+                    if client_adapters::is_codex_enabled() {
+                        client_adapters::retag_codex_threads_to_headroom();
+                    }
+                });
+            }
 
             // headroom:// deep link — Polar's checkout success page redirects
             // here. Triggers an immediate pricing refresh so the gate releases

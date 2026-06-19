@@ -653,6 +653,13 @@ impl AppState {
     }
 
     pub fn warm_runtime_on_launch(&self, app: &tauri::AppHandle) {
+        // Remote dashboard mode: there is no local runtime to warm, and we must
+        // NOT run the pricing gate (which fetches api.anthropic.com OAuth
+        // usage/profile + the extraheadroom.com account API) or reinstall rtk
+        // from GitHub. A report view does no LLM-provider or account work.
+        if crate::backend_port::remote_backend_port().is_some() {
+            return;
+        }
         // Always check for a mid-upgrade interrupt first. If the last app
         // run was killed between move-aside and commit, the venv.backup/
         // dir holds the real working environment and the live venv is a
