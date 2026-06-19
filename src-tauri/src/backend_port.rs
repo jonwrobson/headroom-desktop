@@ -30,6 +30,24 @@ pub fn set(port: u16) {
     BACKEND_PORT.store(port, Ordering::Release);
 }
 
+/// TCP port of an EXTERNAL, already-running headroom proxy to use as the backend
+/// instead of provisioning and spawning a local managed runtime. When this
+/// returns `Some(port)`, the app runs in "remote dashboard" mode: the intercept
+/// on 6767 forwards to `127.0.0.1:<port>`, onboarding/provisioning is skipped,
+/// and `~/.claude` is left untouched — so the dashboard reflects that proxy
+/// (e.g. an ICA instance reached over an SSH tunnel) with no local install.
+///
+/// Defaults to `8787` (the ICA Docker / `run-ica-docker.sh` port). Override with
+/// `HEADROOM_REMOTE_BACKEND_PORT=<n>`; set it to an empty string to disable
+/// remote mode and restore the normal local-runtime behavior.
+pub fn remote_backend_port() -> Option<u16> {
+    match std::env::var("HEADROOM_REMOTE_BACKEND_PORT") {
+        Ok(v) if v.trim().is_empty() => None,
+        Ok(v) => v.trim().parse::<u16>().ok(),
+        Err(_) => Some(8787),
+    }
+}
+
 /// Test-only: reset the atomic to [`DEFAULT_BACKEND_PORT`] so test cases that
 /// mutate it don't leak state into other tests in the same binary.
 #[cfg(test)]

@@ -2954,6 +2954,17 @@ pub fn run() {
                 app.set_dock_visibility(false);
             }
 
+            // Remote dashboard mode: forward the 6767 intercept to an external
+            // headroom proxy (e.g. ICA over an SSH tunnel) and skip all local
+            // runtime provisioning. Set the backend port up front so the very
+            // first dashboard fetch lands on the remote proxy.
+            if let Some(port) = backend_port::remote_backend_port() {
+                backend_port::set(port);
+                log::info!(
+                    "remote dashboard mode: backend -> 127.0.0.1:{port} (no local runtime)"
+                );
+            }
+
             let launched_from_autostart = launched_from_autostart();
             // Autostart is opt-in. Users enable it explicitly from Settings,
             // which avoids triggering macOS's "Background item added" prompt

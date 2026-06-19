@@ -491,6 +491,12 @@ impl ToolManager {
     }
 
     pub fn python_runtime_installed(&self) -> bool {
+        // Remote dashboard mode: an external headroom proxy is the backend, so
+        // there is no local runtime to install — report installed so the UI
+        // skips onboarding and shows the dashboard.
+        if crate::backend_port::remote_backend_port().is_some() {
+            return true;
+        }
         self.runtime.ready_flag().exists() && self.runtime.managed_python().exists()
     }
 

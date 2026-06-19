@@ -2531,6 +2531,13 @@ impl AppState {
     }
 
     pub fn ensure_headroom_running(&self) -> Result<()> {
+        // Remote dashboard mode: the backend is an external headroom proxy
+        // (e.g. ICA over an SSH tunnel). Point the 6767 intercept at it and do
+        // NOT spawn or manage a local runtime.
+        if let Some(port) = crate::backend_port::remote_backend_port() {
+            crate::backend_port::set(port);
+            return Ok(());
+        }
         if !self.tool_manager.python_runtime_installed() {
             return Ok(());
         }
